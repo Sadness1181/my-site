@@ -1,0 +1,63 @@
+name: Formula 1 - auto update & Pages
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '17,47 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+concurrency:
+  group: f1-pages
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Fetch F1 data
+        id: update
+        shell: bash
+        run: |
+          if ! python3 scripts/update_f1.py; then
+            echo "::warning::F1 source unavailable. Previous data retained."
+          fi
+          if git diff --quiet -- data/f1-2027.json; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add data/f1-2027.json
+            git commit -m "Update Formula 1 season data"
+            git push origin HEAD:main
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Configure Pages
+        if: steps.update.outputs.changed == 'true' || github.event_name != 'schedule' || github.run_attempt > 1
+        uses: actions/configure-pages@v5
+      - name: Prepare site
+        if: steps.update.outputs.changed == 'true' || github.event_name != 'schedule' || github.run_attempt > 1
+        run: |
+          mkdir -p _site
+          cp index.html manifest.webmanifest sw.js _site/
+          cp -r icons gallery data _site/
+          touch _site/.nojekyll
+          test -f _site/data/f1-2027.json
+      - name: Upload Pages artifact
+        if: steps.update.outputs.changed == 'true' || github.event_name != 'schedule' || github.run_attempt > 1
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - name: Deploy Pages
+        if: steps.update.outputs.changed == 'true' || github.event_name != 'schedule' || github.run_attempt > 1
+        id: deployment
+        uses: actions/deploy-pages@v4
